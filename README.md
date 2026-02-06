@@ -36,14 +36,12 @@ graph TD
 
     PDF_Store -->|Batch Process| Parser
     Parser -->|Markdown Text| Embedder
-    Embedder -->|Vector (384-dim)| Pooler
 
-    Parser -->|Metadata & Content| Pooler
-    Pooler -->|IPv4 Safe Tunnel| DB
+    %% FIX: Wrapped labels in quotes to handle parentheses
+    Embedder -->|"Vector (384-dim)"| Pooler
 
-    %% Notes
-    Note over Harvester: Runs Locally
-    Note over DB: Hosted in Cloud
+    Parser -->|"Metadata & Content"| Pooler
+    Pooler -->|"IPv4 Safe Tunnel"| DB
 ```
 ---
 
