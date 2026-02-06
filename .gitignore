@@ -1,0 +1,26 @@
+# --- General ---
+node_modules/
+.DS_Store
+.env*
+!.env.example
+dist/
+build/
+
+# --- Next.js (Nirnaya) ---
+apps/nirnaya/.next/
+apps/nirnaya/out/
+apps/nirnaya/next-env.d.ts
+
+# --- Django (Vidhi-AI) ---
+*.py[cod]
+*$py.class
+__pycache__/
+apps/vidhi-backend/db.sqlite3
+apps/vidhi-backend/db.sqlite3-journal
+apps/vidhi-backend/venv/
+.python-version
+.ruff_cache/
+
+# --- Monorepo (Turbo/pnpm) ---
+.turbo/
+pnpm-lock.yaml
