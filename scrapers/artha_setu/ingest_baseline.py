@@ -10,7 +10,7 @@ load_dotenv()
 # --- CONFIGURATION ---
 # Use the "Connection Pooler" URI from Supabase Settings > Database
 # Mode: Session, Port: 5432 (or 6543)
-DB_CONNECTION = "postgresql://postgres.[PROJ-ID]:[PASS]@aws-0-[REGION].pooler.supabase.com:5432/postgres?sslmode=require"
+#DB_CONNECTION = "postgresql://postgres.[PROJ-ID]:[PASS]@aws-0-[REGION].pooler.supabase.com:5432/postgres?sslmode=require"
 
 # Fetch variables
 USER = os.getenv("user")
