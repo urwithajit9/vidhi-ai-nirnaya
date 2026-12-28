@@ -11,7 +11,7 @@ services:
       - "127.0.0.1:5433:5432"
     volumes:
       - nirnaya-db:/var/lib/postgresql/data
-      - ./supabase.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
 
 volumes:
   nirnaya-db:
