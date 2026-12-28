@@ -1,0 +1,17 @@
+# Local development database only. The password is not secret: the port is open to this computer alone.
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    container_name: nirnaya-db
+    environment:
+      POSTGRES_USER: nirnaya
+      POSTGRES_PASSWORD: nirnaya
+      POSTGRES_DB: nirnaya
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - nirnaya-db:/var/lib/postgresql/data
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+
+volumes:
+  nirnaya-db:

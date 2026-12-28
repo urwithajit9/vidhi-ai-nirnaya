@@ -24,3 +24,7 @@ apps/vidhi-backend/venv/
 # --- Monorepo (Turbo/pnpm) ---
 .turbo/
 pnpm-lock.yaml
+
+# --- Ingestion ---
+.venv/
+tessdata/
