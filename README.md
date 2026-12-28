@@ -1,3 +1,29 @@
+## Local database
+
+This builds the whole database from the PDFs in this repository. It needs Docker and `uv`.
+
+```bash
+docker compose up -d                      # Postgres with pgvector on 127.0.0.1:5433
+cd scrapers/artha_setu
+uv venv --python 3.12 .venv && source .venv/bin/activate
+uv pip install -r requirements-ingest.txt
+mkdir -p tessdata
+curl -L -o tessdata/eng.traineddata https://github.com/tesseract-ocr/tessdata_best/raw/main/eng.traineddata
+
+export DATABASE_URL=postgresql://nirnaya:nirnaya@127.0.0.1:5433/nirnaya
+export TESSDATA_DIR=$PWD/tessdata
+python upload_hs_code_itc_hs_master.py    # HS codes, policies and conditions
+python ingest_core_p0_p1_p2.py            # laws, notifications, circulars and public notices
+```
+
+Add `--check` to either script to read the PDFs and print a report without a database.
+Both can be run again: they replace what they loaded before.
+
+Known limits: the text of two-column tables in scanned notices can be interleaved, and nothing
+marks a circular as amended or withdrawn yet.
+
+---
+
 ## 🌿 Artha-Setu: Ingestion & Baseline Setup
 
 This document outlines the setup and execution of the **Artha-Setu** ingestion pipeline, which harvests trade notifications (DGFT/CBIC) and stores them as searchable vectors in **Supabase**.

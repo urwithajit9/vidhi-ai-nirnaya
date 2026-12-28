@@ -1,192 +1,187 @@
+"""Load laws, notifications, circulars and public notices into knowledge_base.
+
+Every passage stores its title, number, date, file and page, so answers can cite it.
+Loading a file again replaces its earlier passages.
+
+  python ingest_core_p0_p1_p2.py --check          read and split only, no database
+  python ingest_core_p0_p1_p2.py                  load every file
+  python ingest_core_p0_p1_p2.py p1_notifications load the files whose path contains this text
+
+Scanned pages need Tesseract's English data (eng.traineddata) in TESSDATA_DIR.
+"""
+import glob
 import os
 import re
-import json
-import psycopg2
-import logging
-from pypdf import PdfReader
-from dotenv import load_dotenv
-from docling.document_converter import DocumentConverter, PdfFormatOption
-from docling.datamodel.base_models import InputFormat
-from docling.datamodel.pipeline_options import PdfPipelineOptions, AcceleratorOptions, AcceleratorDevice
-from docling.backend.pypdfium2_backend import PyPdfiumDocumentBackend
-from sentence_transformers import SentenceTransformer
+import sys
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from datetime import date
 
-# 1. Setup Logging
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
-logger = logging.getLogger(__name__)
+import pypdfium2
 
-load_dotenv()
+# folder: (doc_level, doc_type, title)
+FOLDERS = {
+    "P0_Core": ("p0", "law", None),
+    "p1_notifications": ("p1", "notification", "DGFT Notification No. {}"),
+    "p2_circulars": ("p2", "circular", "DGFT Policy Circular No. {}"),
+    "p2_public_notices": ("p2_pn", "public_notice", "DGFT Public Notice No. {}"),
+}
+CORE_TITLES = {
+    "Customs-Manual-2025": "Customs Manual 2025",
+    "HBP_Full": "Handbook of Procedures 2023",
+    "SCOMET_Regs_2026": "SCOMET Regulations, January 2026 (advisory booklet)",
+}
+MAX_CHARS = 900  # MiniLM reads about 256 tokens and ignores the rest
+MIN_PAGE_CHARS = 80  # fewer than this means the page is probably a scan
 
-# 2. Setup Accelerator Options specifically for CPU
-acc_options = AcceleratorOptions(
-    num_threads=8,
-    device=AcceleratorDevice.CPU
-)
 
-pipeline_options = PdfPipelineOptions()
-pipeline_options.accelerator_options = acc_options
-pipeline_options.do_ocr = True
+def clean(text):
+    return " ".join(text.split())
 
-converter = DocumentConverter(
-    format_options={InputFormat.PDF: PdfFormatOption(
-        pipeline_options=pipeline_options,
-        backend=PyPdfiumDocumentBackend
-    )}
-)
-model = SentenceTransformer("all-MiniLM-L6-v2", device="cpu")
 
-def get_connection():
-    return psycopg2.connect(
-        user=os.getenv("user"), password=os.getenv("password"),
-        host=os.getenv("host"), port=os.getenv("port"), dbname=os.getenv("dbname")
+def describe(path):
+    """Work out title, number and date. Notices are stored as <number>_<DD>/<MM>/<YYYY>.pdf."""
+    parts = os.path.normpath(path).split(os.sep)
+    folder = next(p for p in parts if p in FOLDERS)
+    level, doc_type, template = FOLDERS[folder]
+    stem = os.path.splitext(parts[-1])[0]
+    info = {"doc_type": doc_type, "file": "/".join(parts[parts.index(folder):])}
+    issued = None
+
+    if template:
+        raw, day = parts[-3].rsplit("_", 1)
+        number = re.sub(r"-(\d{4}-\d{2})(?!\d).*", r"/\1", raw)
+        issued = date(int(stem), int(parts[-2]), int(day))
+        info.update(title=template.format(number), number=number, date=issued.isoformat())
+    elif chapter := re.search(r"chapter\s*0?(\d+)", stem, re.IGNORECASE):
+        info["title"] = f"Foreign Trade Policy 2023, Chapter {chapter.group(1)}"
+    else:
+        info["title"] = CORE_TITLES.get(stem, stem)
+    return level, issued, info
+
+
+def read_page(page):
+    """Return (text, was_scanned)."""
+    text = page.get_textpage().get_text_range().replace("\r\n", "\n")
+    if len(text.strip()) >= MIN_PAGE_CHARS:
+        return text, False
+    if not any(True for _ in page.get_objects(filter=[pypdfium2.raw.FPDF_PAGEOBJ_IMAGE])):
+        return text, False  # a blank or nearly blank page
+
+    import tesserocr
+    image = page.render(scale=300 / 72).to_pil().convert("L")
+    with tesserocr.PyTessBaseAPI(path=os.environ["TESSDATA_DIR"], psm=tesserocr.PSM.AUTO) as api:
+        api.SetImage(image)
+        return api.GetUTF8Text(), True
+
+
+def split_text(text):
+    """Join paragraphs into passages of up to MAX_CHARS, cutting long ones at sentences."""
+    pieces = []
+    for paragraph in re.split(r"\n\s*\n", text):
+        paragraph = clean(paragraph)
+        if len(paragraph) <= MAX_CHARS:
+            pieces.append(paragraph)
+            continue
+        for sentence in re.split(r"(?<=[.;:])\s+", paragraph):
+            pieces += [sentence[i:i + MAX_CHARS] for i in range(0, len(sentence), MAX_CHARS)]
+
+    passages = [""]
+    for piece in filter(None, pieces):
+        if len(passages[-1]) + len(piece) + 1 > MAX_CHARS:
+            passages.append("")
+        passages[-1] = f"{passages[-1]}\n{piece}".strip()
+    return [p for p in passages if len(p) >= 40]
+
+
+def read_range(path, start, stop):
+    pdf = pypdfium2.PdfDocument(path)
+    return [(i + 1, *read_page(pdf[i])) for i in range(start, min(stop, len(pdf)))]
+
+
+def build_passages(path, pages):
+    level, issued, info = describe(path)
+    full_text = "\n".join(text for _, text, _ in pages)
+    if "number" in info:
+        subject = re.search(
+            r"\b(?:Subject\s*[:.\-–—]|Sub\s*[:.])[\s:.\-–—]*(.+?)(?:[\s\-–—]*\breg(?:arding)?\b|\n\s*\n|\Z)",
+            full_text, re.DOTALL | re.IGNORECASE)
+        if subject:
+            info["title"] += f": {clean(subject.group(1))[:200]}"
+    return [
+        (passage, level, issued, {**info, "page": number, "scanned": scanned})
+        for number, text, scanned in pages
+        for passage in split_text(text)
+    ]
+
+
+def read_documents(paths, pages_per_job=20):
+    """Yield (path, passages) as each document finishes. Pages are read in parallel."""
+    # One thread per process: Tesseract's own threads compete with each other.
+    os.environ["OMP_THREAD_LIMIT"] = "1"
+    collected, waiting = {p: [] for p in paths}, {}
+    with ProcessPoolExecutor(max(1, (os.cpu_count() or 2) // 2)) as pool:
+        jobs = {}
+        for path in paths:
+            starts = range(0, len(pypdfium2.PdfDocument(path)), pages_per_job)
+            waiting[path] = len(starts)
+            for start in starts:
+                jobs[pool.submit(read_range, path, start, start + pages_per_job)] = path
+        for job in as_completed(jobs):
+            path = jobs[job]
+            collected[path] += job.result()
+            waiting[path] -= 1
+            if not waiting[path]:
+                yield path, build_passages(path, sorted(collected.pop(path)))
+
+
+def save(conn, model, passages):
+    from psycopg2.extras import Json, execute_values
+
+    # The title gives each passage the context that its own text lacks.
+    vectors = model.encode([f"{p[3]['title']}\n{p[0]}" for p in passages], batch_size=64)
+    rows = [
+        (content, level, issued, Json(info), str(vector.tolist()))
+        for (content, level, issued, info), vector in zip(passages, vectors)
+    ]
+    with conn, conn.cursor() as cur:
+        cur.execute("DELETE FROM knowledge_base WHERE metadata->>'file' = %s", (passages[0][3]["file"],))
+        execute_values(cur, """
+            INSERT INTO knowledge_base (content, doc_level, effective_date, metadata, embedding) VALUES %s
+        """, rows)
+
+
+def main():
+    args = [a for a in sys.argv[1:] if a != "--check"]
+    check = "--check" in sys.argv
+    paths = sorted(
+        p for folder in FOLDERS for p in glob.glob(f"./data/{folder}/**/*.pdf", recursive=True)
+        if not args or any(a in p for a in args)
     )
 
-# --- UTILS ---
-def extract_date_from_path(path):
-    match = re.search(r"(\d{2})/(\d{4})", path)
-    return f"{match.group(2)}-{match.group(1)}-01" if match else None
+    if not check:
+        import psycopg2
+        from dotenv import load_dotenv
+        from sentence_transformers import SentenceTransformer
 
-def get_unique_log_key(file_path, base_level):
-    parts = file_path.split(os.sep)
-    unique_ctx = "_".join(parts[-3:-1]) if len(parts) > 3 else "root"
-    return f"{base_level}_{unique_ctx}"
+        load_dotenv()
+        conn = psycopg2.connect(os.environ["DATABASE_URL"])
+        model = SentenceTransformer("all-MiniLM-L6-v2", device=os.getenv("EMBED_DEVICE", "cpu"))
 
-# --- DB LOGGING ---
-def check_db_status(cur, filename, unique_key):
-    cur.execute("SELECT status FROM hs_pdf_parse_log WHERE filename = %s AND schedule_type = %s", (filename, unique_key))
-    res = cur.fetchone()
-    return res[0] if res else None
+    total, empty = 0, []
+    for path, passages in read_documents(paths):
+        if not passages:
+            empty.append(path)
+            continue
+        if not check:
+            save(conn, model, passages)
+        total += len(passages)
+        scanned = len({p[3]["page"] for p in passages if p[3]["scanned"]})
+        print(f"{len(passages):5} passages, {scanned:3} scanned pages | {passages[0][3]['title']}", flush=True)
 
-def update_db_status(cur, filename, unique_key, status, error=None):
-    cur.execute("""
-        INSERT INTO hs_pdf_parse_log (filename, schedule_type, status, error, parsed_at)
-        VALUES (%s, %s, %s, %s, now())
-        ON CONFLICT (filename, schedule_type) DO UPDATE SET status = %s, error = %s, parsed_at = now()
-    """, (filename, unique_key, status, error, status, error))
+    print(f"{total} passages from {len(paths) - len(empty)} of {len(paths)} files.")
+    if empty:
+        sys.exit(f"No text found in: {empty}")
 
-# --- CORE INGESTION LOGIC ---
-def ingest_file(file_path, base_level, is_huge=False):
-    conn = None
-    result = None # Track result globally within function for finally block
-    try:
-        conn = get_connection()
-        cur = conn.cursor()
-        filename = os.path.basename(file_path)
-        unique_key = get_unique_log_key(file_path, base_level)
-
-        if check_db_status(cur, filename, unique_key) == 'completed':
-            logger.info(f"⏭️  Already in DB: {filename}")
-            return
-
-        logger.info(f"🚀 Processing {'HUGE ' if is_huge else ''}file: {filename}")
-        update_db_status(cur, filename, unique_key, 'processing')
-        conn.commit()
-
-        eff_date = extract_date_from_path(file_path)
-
-        if is_huge:
-            log_file = f"{file_path}_shard_progress.txt"
-            total_pages = len(PdfReader(file_path).pages)
-
-            # --- FIX: Initialize variables outside the 'if exists' block ---
-            start_page = 0
-            parent_id = None
-
-            if os.path.exists(log_file):
-                with open(log_file, "r") as f:
-                    lines = [l.strip() for l in f.readlines() if l.strip()]
-                    for line in lines:
-                        if "PARENT_ID" in line:
-                            parent_id = line.split(",")[1]
-                        if "PROGRESS" in line:
-                            start_page = int(line.split(",")[1])
-
-            if not parent_id:
-                cur.execute("INSERT INTO knowledge_base (content, doc_level, effective_date) VALUES (%s, %s, %s) RETURNING id",
-                           (f"DOC_ROOT: {filename}", base_level, eff_date))
-                parent_id = str(cur.fetchone()[0])
-                with open(log_file, "w") as f: f.write(f"PARENT_ID,{parent_id}\n")
-                conn.commit()
-
-            shard_size = 50
-            for p in range(start_page, total_pages, shard_size):
-                p_end = min(p + shard_size, total_pages)
-                logger.info(f"  ∟ Shard: Pages {p+1} to {p_end}")
-
-                result = converter.convert(file_path, page_range=[p+1, p_end])
-                if not result or not result.document:
-                    raise ValueError(f"Shard conversion failed for {p+1}-{p_end}")
-
-                markdown = result.document.export_to_markdown()
-                chunks = [c.strip() for c in markdown.split("\n\n") if len(c.strip()) > 100]
-
-                for chunk in chunks:
-                    vec = model.encode(chunk).tolist()
-                    cur.execute("INSERT INTO knowledge_base (content, embedding, doc_level, parent_id, effective_date) VALUES (%s, %s, %s, %s, %s)",
-                               (chunk, vec, base_level, parent_id, eff_date))
-
-                with open(log_file, "a") as f: f.write(f"PROGRESS,{p_end}\n")
-
-                # Cleanup backend for shard
-                if hasattr(result, 'input') and result.input and hasattr(result.input, '_backend'):
-                    if result.input._backend:
-                        result.input._backend.unload()
-                conn.commit()
-
-            if os.path.exists(log_file): os.remove(log_file)
-
-        else:
-            result = converter.convert(file_path)
-            if not result or not result.document:
-                raise ValueError("Conversion failed: result or document is None")
-
-            markdown = result.document.export_to_markdown()
-            cur.execute("INSERT INTO knowledge_base (content, doc_level, effective_date) VALUES (%s, %s, %s) RETURNING id",
-                       (f"DOC_ROOT: {filename}", base_level, eff_date))
-            parent_id = str(cur.fetchone()[0])
-
-            chunks = [c.strip() for c in markdown.split("\n\n") if len(c.strip()) > 100]
-            for chunk in chunks:
-                vec = model.encode(chunk).tolist()
-                cur.execute("INSERT INTO knowledge_base (content, embedding, doc_level, parent_id, effective_date) VALUES (%s, %s, %s, %s, %s)",
-                           (chunk, vec, base_level, parent_id, eff_date))
-
-        update_db_status(cur, filename, unique_key, 'completed')
-        conn.commit()
-        logger.info(f"✅ Completed: {filename}")
-
-    except Exception as e:
-        logger.error(f"❌ Failed {filename}: {str(e)}")
-        if conn:
-            update_db_status(cur, filename, unique_key, 'failed', str(e))
-            conn.commit()
-    finally:
-        # HARDENED CLEANUP: Safely check every level of the object tree
-        try:
-            if result and hasattr(result, 'input') and result.input:
-                if hasattr(result.input, '_backend') and result.input._backend:
-                    result.input._backend.unload()
-        except Exception as cleanup_err:
-            logger.debug(f"Silent cleanup warning: {cleanup_err}")
-
-        if conn:
-            cur.close()
-            conn.close()
-
-def run_suite(base_dir, level, is_huge_dir=False):
-    if not os.path.exists(base_dir):
-        logger.warning(f"⚠️ Directory not found: {base_dir}")
-        return
-    for root, _, files in os.walk(base_dir):
-        for f in files:
-            if f.endswith(".pdf"):
-                f_path = os.path.join(root, f)
-                is_huge = is_huge_dir or os.path.getsize(f_path) > 10 * 1024 * 1024
-                ingest_file(f_path, level, is_huge)
 
 if __name__ == "__main__":
-    # Ensure folders exist relative to execution point
-    run_suite("./data/P0_Core", "p0", is_huge_dir=True)
-    run_suite("./data/p1_notifications", "p1")
-    run_suite("./data/p2_circulars", "p2")
-    run_suite("./data/p2_public_notices", "p2_pn")
+    main()
