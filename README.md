@@ -3,8 +3,9 @@
 | Folder | Contents |
 |---|---|
 | `data/` | Source PDFs: `core`, `notifications`, `circulars`, `public_notices`, `hs_codes/import`, `hs_codes/export` |
-| `scrapers/` | Scripts that download the PDFs |
-| `ingestion/` | Loaders that read the PDFs into the database |
+| `scrapers/` | The first download scripts, run by hand. The daily update replaces most of them |
+| `ingestion/` | Loaders that read the PDFs into the database, and the daily update |
+| `schedule/` | System timer that runs the daily update |
 | `database/` | `schema.sql`, the complete schema |
 | `docs/` | Notes, diagrams and images. The blog post describes the first version |
 
@@ -29,6 +30,33 @@ python ingestion/ingest_core_p0_p1_p2.py            # laws, notifications, circu
 
 Add `--check` to either script to read the PDFs and print a report without a database.
 Both can be run again: they replace what they loaded before.
+
+## Daily update
+
+`ingestion/daily_update.py` compares the database with the DGFT website and loads what changed:
+the HS schedule, notifications, public notices, circulars, and the chapters of the Foreign Trade
+Policy and Handbook of Procedures. It keeps the old data and fails if the website returns too little.
+
+```bash
+python ingestion/daily_update.py --check    # only print the changes
+python ingestion/daily_update.py            # load them
+(cd ingestion && python -m unittest test_daily_update)   # tests, no database or network needed
+```
+
+The DGFT website refuses requests from Modal (403), so the update runs on a normal computer and
+writes to Supabase. The timer runs it daily at 10:00, or at the next login if the computer was off.
+Both files in `schedule/` expect the repositories in `~/Pictures/ajit/nirnaya-repos`:
+
+```bash
+cp schedule/nirnayo-update.* ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now nirnayo-update.timer
+systemctl --user start --no-block nirnayo-update.service    # run it now
+journalctl --user -u nirnayo-update -f                      # watch it, or see why it failed
+```
+
+The Customs Manual and SCOMET list are not covered, so load new versions of those with `ingest_core_p0_p1_p2.py`.
+Do not run `upload_hs_code_itc_hs_master.py` after an update: its PDFs are from February 2026.
 
 ## Production database (Supabase)
 

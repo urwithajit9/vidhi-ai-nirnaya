@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the Nirnayo update every day
+
+[Timer]
+OnCalendar=*-*-* 10:00
+# If the computer was off at that time, run after the next login.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -109,6 +109,10 @@ def build_passages(path, pages):
             full_text, re.DOTALL | re.IGNORECASE)
         if subject:
             info["title"] += f": {clean(subject.group(1))[:200]}"
+    return make_passages(level, issued, info, pages)
+
+
+def make_passages(level, issued, info, pages):
     return [
         (passage, level, issued, {**info, "page": number, "scanned": scanned})
         for number, text, scanned in pages
