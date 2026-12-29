@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS knowledge_base (
     effective_date date
 );
 CREATE INDEX IF NOT EXISTS idx_kb_embedding ON knowledge_base USING hnsw (embedding vector_cosine_ops);
+CREATE INDEX IF NOT EXISTS idx_kb_words ON knowledge_base USING gin (to_tsvector('english', content));
 CREATE INDEX IF NOT EXISTS idx_kb_file ON knowledge_base ((metadata->>'file'));
 
 -- ITC(HS) import and export schedules.
