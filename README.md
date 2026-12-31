@@ -62,7 +62,8 @@ Do not run `upload_hs_code_itc_hs_master.py` after an update: its PDFs are from 
 
 1. Create a project in an **East US** region, close to Modal, which runs the backend.
 2. Turn off the Data API in the project settings. The backend connects directly, and the tables
-   would otherwise be readable with the public key.
+   would otherwise be readable with the public key. `schema.sql` and the backend's `migrate` also turn on
+   row level security, which blocks that key even if the Data API is on. Do the same for every new table.
 3. Copy the **Session pooler** address from **Connect**, then create the tables and load the data:
 
 ```bash

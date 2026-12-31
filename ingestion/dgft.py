@@ -9,6 +9,7 @@ from html.parser import HTMLParser
 import requests
 
 SITE = "https://www.dgft.gov.in/CP/"
+FILES = "https://content.dgft.gov.in/"
 CHAPTERS = [n for n in range(1, 99) if n != 77]  # chapter 77 is reserved and has no goods
 
 # page: (folder, doc_level, doc_type, label)
@@ -143,6 +144,8 @@ class Dgft:
 
 
 def download(url):
+    if not url.startswith(FILES):
+        raise ValueError(f"Not an official DGFT file address: {url[:100]}")
     response = requests.get(url, timeout=120, headers={"User-Agent": "Mozilla/5.0"})
     response.raise_for_status()
     if not response.content.startswith(b"%PDF"):

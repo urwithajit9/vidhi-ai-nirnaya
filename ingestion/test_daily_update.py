@@ -26,6 +26,13 @@ def chapter(**entry):
     }
 
 
+class DownloadTests(unittest.TestCase):
+    def test_only_official_addresses_are_opened(self):
+        for url in ("http://127.0.0.1/a.pdf", "https://content.dgft.gov.in.evil.example/a.pdf", "file:///etc/passwd"):
+            with self.assertRaisesRegex(ValueError, "Not an official"):
+                dgft.download(url)
+
+
 class NoticeTests(unittest.TestCase):
     def test_number_formats(self):
         for shown, issued, expected in [
