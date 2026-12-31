@@ -1,0 +1,7 @@
+[Unit]
+Description=Show a message on the desktop that the Nirnayo update failed
+
+[Service]
+Type=oneshot
+# "critical" keeps the message on the screen until it is closed.
+ExecStart=/usr/bin/notify-send --urgency=critical --app-name=Nirnayo "Nirnayo daily update failed" "All tries failed, so the site may show old policies. See why: journalctl --user -u nirnayo-update"

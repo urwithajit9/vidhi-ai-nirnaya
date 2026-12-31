@@ -3,6 +3,7 @@ Description=Update the Nirnayo database from the DGFT website
 # Try again if the network is not up yet, but not all day.
 StartLimitIntervalSec=6h
 StartLimitBurst=4
+OnFailure=nirnayo-update-failed.service
 
 [Service]
 Type=oneshot
@@ -13,4 +14,6 @@ Environment=TESSDATA_DIR=%h/Pictures/ajit/nirnaya-repos/vidhi-ai-nirnaya/tessdat
 ExecStart=%h/Pictures/ajit/nirnaya-repos/vidhi-ai-nirnaya/.venv/bin/python ingestion/daily_update.py
 Restart=on-failure
 RestartSec=10min
+# Sends the alert once, after the last try, and not after each one.
+RestartMode=direct
 Nice=10

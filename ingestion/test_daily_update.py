@@ -1,6 +1,9 @@
 """python -m unittest test_daily_update   (from the ingestion folder, no network or database)"""
 import unittest
 from datetime import date
+from unittest.mock import Mock, patch
+
+import requests
 
 import daily_update
 import dgft
@@ -54,6 +57,30 @@ class NoticeTests(unittest.TestCase):
         newer, older = (dgft.Document("p1", None, {"file": "45.pdf", "url": url}) for url in ("newer", "older"))
         self.assertEqual(daily_update.find_new([newer, older], {"45.pdf": "older"}), [newer])
         self.assertEqual(daily_update.find_new([newer, older], {"45.pdf": "newer"}), [])
+
+
+class BadReplyTests(unittest.TestCase):
+    def site(self, *replies):
+        site = dgft.Dgft()
+        site.session = Mock()
+        site.session.post.return_value.json.side_effect = replies
+        return site
+
+    def test_a_broken_reply_is_tried_again(self):
+        broken = requests.exceptions.JSONDecodeError("Extra data", "{}{}", 2)
+        self.assertEqual(self.site(broken, broken, {"ok": 1}).chapter("token", "1", 66, wait=0), {"ok": 1})
+        with self.assertRaises(requests.exceptions.JSONDecodeError):
+            self.site(broken, broken, broken).chapter("token", "1", 66, wait=0)
+
+    @patch.dict("os.environ", DATABASE_URL="unused")
+    @patch("daily_update.psycopg2.connect")
+    @patch("daily_update.update_documents", return_value=[])
+    @patch("daily_update.update_schedule", side_effect=RuntimeError("no goods"))
+    def test_notices_load_when_the_schedule_fails(self, schedule, documents, connect):
+        # The run must still fail, so that systemd tries again and sends the alert.
+        with self.assertRaisesRegex(RuntimeError, "HS schedule: RuntimeError: no goods"):
+            daily_update.main()
+        documents.assert_called_once()
 
 
 class ScheduleTests(unittest.TestCase):

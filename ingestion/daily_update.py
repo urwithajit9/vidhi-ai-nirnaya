@@ -8,6 +8,7 @@ Needs DATABASE_URL, and Tesseract's English data in TESSDATA_DIR for scanned pag
 import os
 import re
 import sys
+import traceback
 from concurrent.futures import ProcessPoolExecutor
 from datetime import date
 
@@ -177,8 +178,13 @@ def main(check=False):
     conn = psycopg2.connect(os.environ["DATABASE_URL"])
     site = dgft.Dgft()
     # The schedule goes first: a wrong import policy misleads users more than a missing notice.
-    update_schedule(conn, site, check)
-    failed = update_documents(conn, site, check)
+    failed = []
+    try:
+        update_schedule(conn, site, check)
+    except Exception as error:  # a problem with the schedule must not hold back the notices
+        traceback.print_exc()
+        failed.append(f"HS schedule: {type(error).__name__}: {error}")
+    failed += update_documents(conn, site, check)
     if failed:
         # Only now, so that one bad file does not hold back the rest. They are tried again on the next run.
         raise RuntimeError("Could not load:\n" + "\n".join(failed))
