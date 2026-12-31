@@ -43,3 +43,7 @@ CREATE INDEX IF NOT EXISTS idx_hs_export_embedding ON itc_hs_master
     USING hnsw (embedding vector_cosine_ops) WHERE schedule_type = 'export' AND hs_level = 8;
 CREATE INDEX IF NOT EXISTS idx_hs_path_words ON itc_hs_master
     USING gin (to_tsvector('english', metadata->>'path'));
+
+-- Supabase lets its public "anon" role read tables without row level security. The owner is not limited by it.
+ALTER TABLE knowledge_base ENABLE ROW LEVEL SECURITY;
+ALTER TABLE itc_hs_master ENABLE ROW LEVEL SECURITY;
