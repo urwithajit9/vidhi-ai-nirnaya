@@ -128,18 +128,29 @@ class Dgft:
             found += chapters
         return [d for d in found if d.info["url"]]
 
+    def chapter(self, token, code, chapter, wait=10):
+        """Return one chapter. The site sometimes sends broken JSON or an error, so try three times."""
+        for attempt in range(1, 4):
+            try:
+                response = self.session.post(
+                    f"{SITE}webHP?requestType=ApplicationRH&screenId=90000802&actionVal=getChapterDetails",
+                    data={"itcCode": f"{chapter:02d}", "expType": code},
+                    headers={"X-CSRF-TOKEN": token}, timeout=60,
+                )
+                response.raise_for_status()
+                return response.json()
+            except requests.RequestException as error:  # includes broken JSON
+                if attempt == 3:
+                    raise
+                print(f"Chapter {chapter}, try {attempt}: {type(error).__name__}", flush=True)
+                time.sleep(wait * attempt)
+
     def schedule(self, pause=0.1):
         """Yield (schedule type, chapter number, data) for the whole ITC(HS) schedule."""
         token = re.search(r'name=["\']_csrf["\'] content=["\']([^"\']+)', self.page("itchs-import-export"))
         for kind, code in (("import", "1"), ("export", "2")):
             for chapter in CHAPTERS:
-                response = self.session.post(
-                    f"{SITE}webHP?requestType=ApplicationRH&screenId=90000802&actionVal=getChapterDetails",
-                    data={"itcCode": f"{chapter:02d}", "expType": code},
-                    headers={"X-CSRF-TOKEN": token[1]}, timeout=60,
-                )
-                response.raise_for_status()
-                yield kind, chapter, response.json()
+                yield kind, chapter, self.chapter(token[1], code, chapter)
                 time.sleep(pause)
 
 
